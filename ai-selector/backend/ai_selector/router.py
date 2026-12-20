@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, Response
 
 from .adapters import AdapterError
 from .registry import DuplicateModel
-from .schemas import AdapterInfo, AskRequest, AskResponse, ModelCreate, ModelInfo, ModelStatus, ModelUpdate
+from .schemas import AdapterInfo, AskRequest, AskResponse, ErrorCode, ModelCreate, ModelInfo, ModelListRequest, ModelStatus, ModelUpdate
 from .service import AISelectorService, InvalidModel, ModelNotRegistered
 
 NOT_FOUND = HTTPException(404, "등록되지 않은 AI입니다.")
@@ -18,15 +18,17 @@ def create_router(service: AISelectorService) -> APIRouter:
     def list_adapters() -> list[AdapterInfo]:
         return service.adapters()
 
-    @router.get("/adapters/{adapter}/models")
-    async def list_adapter_models(adapter: str) -> dict:
-        """실패해도 200으로 돌려주고 error에 이유를 담는다."""
+    # 입력한 주소로 요청을 보내므로, 다른 사이트가 부를 수 없도록 Origin을 검사하는 POST로 받는다.
+    @router.post("/adapters/{adapter}/models")
+    async def list_adapter_models(adapter: str, data: ModelListRequest) -> dict:
+        """실패해도 200으로 돌려주고 error에 이유를 담는다. API 키가 없으면 주요 모델을 대신 보여준다."""
         try:
-            return {"models": await service.list_adapter_models(adapter), "error": None}
+            return {"models": await service.list_adapter_models(adapter, data.base_url, data.api_key), "error": None}
         except InvalidModel as exc:
             raise HTTPException(404, str(exc))
         except AdapterError as exc:
-            return {"models": [], "error": {"code": exc.code, "message": exc.message}}
+            known = service.known_models(adapter) if exc.code == ErrorCode.NO_API_KEY else []
+            return {"models": known, "error": {"code": exc.code, "message": exc.message}}
 
     @router.get("/models")
     def list_models() -> list[ModelInfo]:

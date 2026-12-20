@@ -8,6 +8,8 @@ from collections.abc import Iterable
 from contextlib import AsyncExitStack
 from pathlib import Path
 
+from pydantic import SecretStr
+
 from .adapters import Adapter, AdapterError, default_adapters
 from .registry import Registry
 from .schemas import (
@@ -44,13 +46,18 @@ class AISelectorService:
             raise InvalidModel(f"지원하지 않는 어댑터입니다: {name}")
         return self._adapters[name]
 
-    async def list_adapter_models(self, name: str) -> list[str]:
+    def known_models(self, name: str) -> list[str]:
+        return list(self._adapter(name).known_models)
+
+    async def list_adapter_models(self, name: str, base_url: str | None = None, api_key: SecretStr | None = None) -> list[str]:
         adapter = self._adapter(name)
         if not adapter.info.can_list_models:
             raise InvalidModel("모델 목록을 지원하지 않는 방식입니다.")
+        self._validate_url(adapter, base_url)
+        key = self._clean_key(adapter, api_key)
         try:
             async with asyncio.timeout(CHECK_TIMEOUT_SEC):
-                return await adapter.list_models()
+                return await (adapter.list_models(base_url, key) if key else adapter.list_models(base_url))
         except TimeoutError:
             raise AdapterError(ErrorCode.TIMEOUT, "모델 목록을 불러오는 데 시간이 너무 오래 걸립니다.")
 
@@ -63,17 +70,37 @@ class AISelectorService:
             raise ModelNotRegistered(model_id)
         return found
 
-    def _validate(self, adapter_name: str, model: str | None) -> Adapter:
+    @staticmethod
+    def _validate_url(adapter: Adapter, base_url: str | None) -> None:
+        # 구독과 API는 정해진 서버로만 보낸다. 키가 다른 주소로 나가지 않게 하기 위해서다.
+        if base_url and not adapter.info.default_url:
+            raise InvalidModel("서버 주소를 바꿀 수 없는 방식입니다.")
+
+    @staticmethod
+    def _clean_key(adapter: Adapter, api_key: SecretStr | None) -> SecretStr | None:
+        value = api_key.get_secret_value().strip() if api_key else ""
+        if not value:
+            return None
+        if not adapter.info.default_url:
+            raise InvalidModel("API 키는 로컬 서버에만 입력할 수 있습니다. 클라우드 API 키는 환경변수로 설정하세요.")
+        if len(value) > 1000 or not value.isascii() or not value.isprintable() or " " in value:
+            raise InvalidModel("API 키를 확인하세요. 공백이나 한글은 쓸 수 없습니다.")
+        return SecretStr(value)
+
+    def _validate(self, adapter_name: str, model: str | None, base_url: str | None) -> Adapter:
         adapter = self._adapter(adapter_name)
+        self._validate_url(adapter, base_url)
         if adapter.model_required and not model:
             raise InvalidModel("모델을 선택하세요.")
         return adapter
 
     def add_model(self, data: ModelCreate) -> ModelInfo:
-        adapter = self._validate(data.adapter, data.model)
+        adapter = self._validate(data.adapter, data.model, data.base_url)
+        key = self._clean_key(adapter, data.api_key)
         model = ModelInfo(
             id=data.id or f"{data.adapter}-{uuid.uuid4().hex[:8]}",
-            name=data.name, kind=adapter.info.kind, adapter=data.adapter, model=data.model, enabled=data.enabled,
+            name=data.name, kind=adapter.info.kind, adapter=data.adapter, model=data.model,
+            base_url=data.base_url, api_key=key, has_api_key=key is not None, enabled=data.enabled,
         )
         self._registry.add(model)
         return model
@@ -81,10 +108,16 @@ class AISelectorService:
     def update_model(self, model_id: str, data: ModelUpdate) -> ModelInfo:
         current = self.model(model_id)
         changes = data.model_dump(exclude_unset=True)
+        if "api_key" in changes:
+            changes["api_key"] = self._clean_key(self._adapter(current.adapter), data.api_key)
+        elif changes.get("base_url", current.base_url) != current.base_url:
+            changes["api_key"] = None  # 이전 서버의 키를 새 주소로 보내지 않는다.
+        if "api_key" in changes:
+            changes["has_api_key"] = changes["api_key"] is not None
         if changes.get("name", "") is None or changes.get("enabled", True) is None:
             raise InvalidModel("이름과 사용 여부는 비울 수 없습니다.")
         updated = current.model_copy(update=changes)
-        self._validate(updated.adapter, updated.model)
+        self._validate(updated.adapter, updated.model, updated.base_url)
         self._registry.save(updated)
         return updated
 

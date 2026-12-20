@@ -4,10 +4,11 @@ import os
 from typing import Any
 
 import httpx
+from pydantic import SecretStr
 
 from ..schemas import AdapterInfo, AskRequest, ErrorCode, ModelInfo
-from .base import Adapter, AdapterError, AdapterReply
-from .cli_common import shorten
+from .base import AdapterError, AdapterReply
+from .local_common import LocalServerAdapter
 
 DEFAULT_URL = "http://127.0.0.1:11434"
 URL_ENV = "AI_SELECTOR_OLLAMA_URL"
@@ -20,59 +21,31 @@ def _is_remote(item: dict[str, Any]) -> bool:
     return bool(item.get("remote_host") or item.get("remote_model")) or name.endswith(("-cloud", ":cloud"))
 
 
-def _full_name(name: str) -> str:
-    return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+class OllamaAdapter(LocalServerAdapter):
+    missing_hint = "그 서버에서 `ollama pull 모델명`으로 받은 뒤 다시 시도하세요."
 
+    def __init__(self, default_url: str | None = None, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        super().__init__(transport)
+        self.info = AdapterInfo(
+            adapter="ollama", provider="로컬", label="Ollama", access="local", billable=False, can_list_models=True,
+            default_url=default_url or os.environ.get(URL_ENV) or DEFAULT_URL,
+        )
 
-class OllamaAdapter(Adapter):
-    info = AdapterInfo(adapter="ollama", provider="로컬", access="local", billable=False, can_list_models=True)
+    def full_name(self, name: str) -> str:
+        return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
 
-    def __init__(self, base_url: str | None = None, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self.base_url = (base_url or os.environ.get(URL_ENV) or DEFAULT_URL).rstrip("/")
-        self._transport = transport
-
-    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        try:
-            # 로컬 주소가 시스템 프록시를 거치지 않게 trust_env를 끈다.
-            async with httpx.AsyncClient(
-                base_url=self.base_url, timeout=httpx.Timeout(None, connect=5), trust_env=False, transport=self._transport
-            ) as client:
-                response = await client.request(method, path, **kwargs)
-        except (httpx.ConnectError, httpx.ConnectTimeout):
-            raise AdapterError(ErrorCode.NOT_RUNNING, f"Ollama에 연결할 수 없습니다. Ollama 앱을 실행한 뒤 다시 시도하세요. (주소: {self.base_url})")
-        except httpx.HTTPError as exc:
-            raise AdapterError(ErrorCode.UNKNOWN, f"Ollama와 통신이 끊겼습니다. ({type(exc).__name__})")
-        try:
-            data = response.json()
-        except ValueError:
-            data = {}
-        if response.status_code == 404:
-            raise self._missing()
-        if not response.is_success or data.get("error"):
-            raise AdapterError(ErrorCode.UNKNOWN, f"Ollama 오류: {shorten(str(data.get('error') or response.status_code))}")
-        return data
-
-    @staticmethod
-    def _missing() -> AdapterError:
-        return AdapterError(ErrorCode.MODEL_NOT_FOUND, "이 모델이 PC에 없습니다. 터미널에서 `ollama pull 모델명`으로 받은 뒤 다시 시도하세요.")
-
-    async def list_models(self) -> list[str]:
-        data = await self._request("GET", "/api/tags")
-        return [m["name"] for m in data.get("models", []) if not _is_remote(m)]
-
-    async def check(self, model: ModelInfo) -> None:
-        if _full_name(model.model or "") not in await self.list_models():
-            raise self._missing()
-
-    async def prepare(self, model: ModelInfo) -> None:
-        await self.check(model)
+    async def list_models(self, base_url: str | None = None, api_key: SecretStr | None = None) -> list[str]:
+        return [m["name"] for m in await self.request_list(base_url, "/api/tags", "models", api_key) if not _is_remote(m)]
 
     async def ask(self, model: ModelInfo, request: AskRequest) -> AdapterReply:
-        body: dict[str, Any] = {"model": model.model, "prompt": request.prompt, "stream": False}
+        body: dict[str, Any] = {"model": model.model, "prompt": request.prompt}
         if request.options.temperature is not None:
             body["options"] = {"temperature": request.options.temperature}
-        data = await self._request("POST", "/api/generate", json=body)
-        text = data.get("response") or ""
+        parts, data = [], {}
+        # 생각하는 내용(thinking)도 조각으로 오지만 답변에는 넣지 않는다. 통계는 마지막 조각에 들어 있다.
+        async for data in self.stream(model.base_url, "/api/generate", model.api_key, body):
+            parts.append(data.get("response") or "")
+        text = "".join(parts)
         if not text:
             raise AdapterError(ErrorCode.UNKNOWN, "모델이 빈 답변을 보냈습니다.")
         warnings = []
