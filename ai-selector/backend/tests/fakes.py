@@ -8,7 +8,7 @@ from ai_selector.schemas import AdapterInfo, ErrorCode
 
 class FakeAdapter(Adapter):
     def __init__(self, name="fake", access="subscription", delay=0.0, error: ErrorCode | None = None):
-        self.info = AdapterInfo(adapter=name, provider="가짜", access=access, billable=access == "api", can_list_models=True)
+        self.info = AdapterInfo(adapter=name, provider="가짜", label=name, access=access, billable=access == "api", can_list_models=True, default_url="http://127.0.0.1:1" if access == "local" else None)
         self.model_required = access != "subscription"
         self.delay, self.error = delay, error
         self.running = self.peak = 0
@@ -18,7 +18,7 @@ class FakeAdapter(Adapter):
         if self.error:
             raise AdapterError(self.error, "가짜 오류")
 
-    async def list_models(self):
+    async def list_models(self, base_url=None):
         await self.check(None)
         return ["m1", "m2"]
 

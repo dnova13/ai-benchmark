@@ -7,6 +7,7 @@ import time
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from ai_selector import AISelectorService
 from ai_selector.adapters import AdapterError
@@ -17,6 +18,7 @@ from ai_selector.adapters.codex_cli import CodexCliAdapter
 from ai_selector.adapters.gemini_api import GeminiApiAdapter
 from ai_selector.adapters.ollama import OllamaAdapter
 from ai_selector.adapters.openai_api import OpenAIApiAdapter
+from ai_selector.adapters.openai_compatible import OpenAICompatibleAdapter
 from ai_selector.schemas import AskRequest, ErrorCode, ModelCreate, ModelInfo
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="가짜 실행 파일을 sh로 만든다")
@@ -48,7 +50,7 @@ TAGS = {"models": [{"name": "qwen:latest"}, {"name": "gemma:2b"}, {"name": "big:
 def test_ollama_ask_and_speed():
     def handler(req):
         body = json.loads(req.content)
-        assert body["stream"] is False and body["options"] == {"temperature": 0.5} and body["prompt"] == "한글 질문"
+        assert body["stream"] is True and body["options"] == {"temperature": 0.5} and body["prompt"] == "한글 질문"
         return httpx.Response(200, json={"response": "답", "prompt_eval_count": 7, "eval_count": 50, "eval_duration": 2_000_000_000, "load_duration": 3_000_000_000})
 
     reply = asyncio.run(OllamaAdapter(transport=mock(handler)).ask(model(), request(temperature=0.5)))
@@ -70,6 +72,158 @@ def test_ollama_lists_only_local_and_checks():
 
 def test_ollama_not_running():
     assert code_of(OllamaAdapter("http://127.0.0.1:9").check(model())) == ErrorCode.NOT_RUNNING
+
+
+def test_each_model_uses_its_own_server():
+    seen = []
+
+    def handler(req):
+        seen.append(str(req.url))
+        return httpx.Response(200, json=TAGS if req.method == "GET" else {"response": "답"})
+
+    adapter = OllamaAdapter(transport=mock(handler))
+    remote = model(name="qwen").model_copy(update={"base_url": "http://192.168.0.5:11434"})
+    asyncio.run(adapter.check(remote))
+    asyncio.run(adapter.ask(remote, request()))
+    asyncio.run(adapter.check(model(name="qwen")))
+    assert seen == ["http://192.168.0.5:11434/api/tags", "http://192.168.0.5:11434/api/generate", "http://127.0.0.1:11434/api/tags"]
+
+
+# --- OpenAI 호환 서버 (LM Studio, vLLM, llama.cpp) ---
+
+def compatible(handler=None, url="http://127.0.0.1:1234"):
+    return OpenAICompatibleAdapter("lm_studio", "LM Studio", url, mock(handler) if handler else None)
+
+
+def test_compatible_server():
+    def handler(req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "org/qwen"}, {"id": "text-embedding-nomic"}]})
+        assert str(req.url) == "http://host:9/v1/chat/completions"
+        body = json.loads(req.content)
+        assert body["messages"] == [{"role": "user", "content": "한글 질문"}] and body["temperature"] == 0.2
+        assert "authorization" not in req.headers
+        return httpx.Response(200, json={"choices": [{"message": {"content": "답"}, "finish_reason": "length"}], "usage": {"prompt_tokens": 3, "completion_tokens": 4}, "timings": {"predicted_per_second": 12.345}})
+
+    adapter = compatible(handler)
+    target = model(name="org/qwen").model_copy(update={"base_url": "http://host:9/v1"})
+    assert asyncio.run(adapter.list_models("http://host:9/v1")) == ["org/qwen"]
+    asyncio.run(adapter.check(target))
+    reply = asyncio.run(adapter.ask(target, request(temperature=0.2)))
+    assert (reply.text, reply.input_tokens, reply.output_tokens, reply.tokens_per_sec) == ("답", 3, 4, 12.35)
+    assert "잘렸습니다" in reply.warnings[0]
+
+
+# --- 스트리밍 ---
+
+def ndjson(*items):
+    return "".join(json.dumps(i, ensure_ascii=False) + "\n" for i in items).encode()
+
+
+def sse(*items, done=True):
+    return b": ping\n\n" + b"".join(b"event: message\ndata: " + json.dumps(i, ensure_ascii=False).encode() + b"\n\n" for i in items) + (b"data: [DONE]\n\n" if done else b"")
+
+
+def streamed(content, kind, size=5):
+    async def chunks():
+        for i in range(0, len(content), size):  # 한글과 줄이 조각 중간에서 나뉘는 경우까지 확인한다.
+            yield content[i:i + size]
+
+    return lambda req: httpx.Response(200, headers={"content-type": kind}, content=chunks())
+
+
+def test_ollama_joins_pieces_and_drops_thinking():
+    content = ndjson(
+        {"thinking": "속으로 생각", "response": "", "done": False}, {"response": "먼저\u2028보기를 ", "done": False},
+        {"response": "비교", "done": False}, {"response": "", "done": True, "eval_count": 50, "eval_duration": 2_000_000_000, "prompt_eval_count": 7},
+    )
+    reply = asyncio.run(OllamaAdapter(transport=mock(streamed(content, "application/x-ndjson"))).ask(model(), request()))
+    assert (reply.text, reply.input_tokens, reply.output_tokens, reply.tokens_per_sec) == ("먼저\u2028보기를 비교", 7, 50, 25.0)
+
+
+def test_compatible_joins_pieces():
+    content = sse(
+        {"choices": [{"delta": {"role": "assistant", "content": None, "reasoning_content": "생각"}}]}, {"choices": [{"delta": {"content": "정답: "}}]},
+        {"choices": [{"delta": {"content": "J"}, "finish_reason": "length"}]}, {"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 4}},
+    )
+    reply = asyncio.run(compatible(streamed(content, "text/event-stream")).ask(model(), request()))
+    assert (reply.text, reply.input_tokens, reply.output_tokens) == ("정답: J", 3, 4) and "잘렸습니다" in reply.warnings[0]
+
+
+def test_broken_stream_is_failure():
+    """일부만 받은 답변을 성공으로 채점하지 않는다."""
+    cut = streamed(ndjson({"response": "정답: J", "done": False}), "application/x-ndjson")
+    assert code_of(OllamaAdapter(transport=mock(cut)).ask(model(), request())) == ErrorCode.UNKNOWN
+    cut = streamed(sse({"choices": [{"delta": {"content": "정답: J"}}]}, done=False), "text/event-stream")
+    assert code_of(compatible(cut).ask(model(), request())) == ErrorCode.UNKNOWN
+    failed = streamed(ndjson({"response": "정답", "done": False}, {"error": "메모리 부족 sk-local"}), "application/x-ndjson")
+    with pytest.raises(AdapterError) as caught:
+        asyncio.run(OllamaAdapter(transport=mock(failed)).ask(model().model_copy(update={"api_key": SecretStr("sk-local")}), request()))
+    assert "메모리 부족" in caught.value.message and "sk-local" not in caught.value.message
+
+
+def test_server_without_streaming_gets_plain_request():
+    seen = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        seen.append(body["stream"])
+        if body["stream"]:
+            return httpx.Response(400, json={"error": {"message": "'stream' is not supported"}})
+        assert "stream_options" not in body
+        return httpx.Response(200, json={"choices": [{"message": {"content": "답"}, "finish_reason": "stop"}]})
+
+    assert asyncio.run(compatible(handler).ask(model(), request())).text == "답" and seen == [True, False]
+
+
+def test_gateway_timeout_is_timeout():
+    for status in (504, 524):
+        with pytest.raises(AdapterError) as caught:
+            asyncio.run(OllamaAdapter(transport=mock(lambda r: httpx.Response(status, text="<html>"))).ask(model(), request()))
+        assert caught.value.code == ErrorCode.TIMEOUT and "중간 서버" in caught.value.message
+
+
+def test_slow_answer_survives_first_byte_timeout():
+    """첫 응답이 늦으면 끊는 중간 서버를 실제 연결로 흉내 낸다. 전체 답변은 제한보다 오래 걸린다."""
+    limit, step = 0.5, 0.2
+
+    async def gateway(reader, writer):
+        head = await reader.readuntil(b"\r\n\r\n")
+        size = int(next(l for l in head.lower().split(b"\r\n") if l.startswith(b"content-length")).split(b":")[1])
+        streaming = json.loads(await reader.readexactly(size))["stream"]
+        if not streaming:
+            await asyncio.sleep(limit)
+            writer.write(b"HTTP/1.1 524 Timeout\r\nContent-Length: 0\r\n\r\n")
+        else:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n")
+            for i in range(5):
+                await asyncio.sleep(step)
+                writer.write(ndjson({"response": str(i), "done": i == 4}))
+                await writer.drain()
+        await writer.drain()
+        writer.close()
+
+    async def run():
+        server = await asyncio.start_server(gateway, "127.0.0.1", 0)
+        async with server:
+            url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+            started = time.perf_counter()
+            reply = await OllamaAdapter(url).ask(model(), request())
+            return reply.text, time.perf_counter() - started
+
+    text, elapsed = asyncio.run(run())
+    assert text == "01234" and elapsed > limit
+
+
+def test_compatible_errors():
+    assert code_of(compatible(url="http://127.0.0.1:9").check(model())) == ErrorCode.NOT_RUNNING
+    assert code_of(compatible(lambda r: httpx.Response(401, json={})).check(model())) == ErrorCode.NO_API_KEY
+    assert code_of(compatible(lambda r: httpx.Response(200, json={"data": []})).check(model())) == ErrorCode.MODEL_NOT_FOUND
+    # 서버 종류를 잘못 고르면 모델이 아니라 서버를 확인하라고 안내한다.
+    for wrong in (httpx.Response(404), httpx.Response(200, text="<html>")):
+        with pytest.raises(AdapterError) as caught:
+            asyncio.run(compatible(lambda r: wrong).check(model()))
+        assert caught.value.code == ErrorCode.UNKNOWN and "서버 종류" in caught.value.message
 
 
 # --- API ---
@@ -296,3 +450,57 @@ def test_antigravity_run(tmp_path, monkeypatch):
     question = AskRequest(model_id="a", prompt="첫 줄\n둘째 줄")
     result = asyncio.run(service.ask(question))
     assert json.loads(result.text) == {"q": "첫 줄\n둘째 줄", "model": "gemini-a-high", "deny": 6, "env": [], "files": []}
+
+
+# --- 모델 목록 ---
+
+def test_subscription_model_lists(tmp_path, monkeypatch):
+    assert asyncio.run(ClaudeCliAdapter().list_models())[0] == "claude-opus-5-5"
+    if sys.platform == "win32":
+        return
+    catalog = {"models": [{"slug": "gpt-5.6-terra", "visibility": "hide"}, {"slug": "gpt-5.6-luna", "visibility": "list"}, {"slug": "gpt-reserve", "visibility": "hide"}]}
+    install_fake(tmp_path, monkeypatch, "codex", f"print({json.dumps(catalog)!r})")
+    assert asyncio.run(CodexCliAdapter().list_models()) == ["gpt-5.6-luna", "gpt-5.6-terra"]
+
+
+def test_known_models_without_key(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from ai_selector import create_router
+
+    app = FastAPI()
+    app.include_router(create_router(AISelectorService(tmp_path / "t.db")))
+    for adapter, env in [("claude_api", "ANTHROPIC_API_KEY"), ("openai_api", "OPENAI_API_KEY"), ("gemini_api", "GEMINI_API_KEY")]:
+        monkeypatch.delenv(env, raising=False)
+        data = TestClient(app).post(f"/adapters/{adapter}/models", json={}).json()
+        assert data["error"]["code"] == "NO_API_KEY" and len(data["models"]) >= 4
+
+
+def test_popular_servers_are_offered():
+    from ai_selector.adapters import default_adapters
+
+    local = {a.info.adapter: a for a in default_adapters() if a.info.access == "local"}
+    assert {"ollama", "lm_studio", "llama_cpp", "vllm", "jan", "docker_model_runner", "openai_compatible"} <= local.keys()
+    seen = []
+
+    def handler(req):
+        seen.append(str(req.url))
+        return httpx.Response(200, json={"data": []})
+
+    docker = local["docker_model_runner"]
+    docker._transport = mock(handler)
+    asyncio.run(docker.list_models())
+    asyncio.run(docker.list_models("http://host:12434/engines/v1"))
+    assert seen == ["http://127.0.0.1:12434/engines/v1/models", "http://host:12434/engines/v1/models"]
+
+
+def test_other_program_on_the_port():
+    with pytest.raises(AdapterError) as caught:
+        asyncio.run(compatible(lambda r: httpx.Response(403)).check(model()))
+    assert caught.value.code == ErrorCode.UNKNOWN and "서버 종류" in caught.value.message
+
+
+def test_claude_credit_message_is_not_a_limit_message():
+    error = ClaudeCliAdapter()._error(429, "Fable 5 requires usage credits. Switch to another model")
+    assert error.code == ErrorCode.RATE_LIMITED and "크레딧" in error.message and "잠시 뒤" not in error.message
