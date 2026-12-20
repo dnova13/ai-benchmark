@@ -1,0 +1,12 @@
+{
+  "name": "ai-selector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": { "react": ">=18", "react-dom": ">=18" }
+}
