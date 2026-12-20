@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ai-selector"
+version = "0.1.0"
+description = "클라우드와 로컬 AI를 등록하고 같은 방식으로 호출하는 모듈"
+requires-python = ">=3.11"
+dependencies = ["fastapi>=0.115", "pydantic>=2.7", "httpx>=0.27", "uvicorn>=0.30"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["ai_selector*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
