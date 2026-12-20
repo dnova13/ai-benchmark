@@ -12,7 +12,8 @@ from fastapi.staticfiles import StaticFiles
 
 from ai_selector import AISelectorService, create_router, install_local_guard, local_origins
 
-from .schemas import GradingQuestion, Question, QuestionInput, RunDetail, RunInfo, RunInput, RunPreview, ScoreInput
+from .public import DownloadError, PublicSuites
+from .schemas import GradingQuestion, Question, QuestionInput, RunDetail, RunInfo, RunInput, RunPreview, ScoreInput, Suite, SuiteKey
 from .service import BenchmarkService, Conflict, NotFound
 from .store import Store
 
@@ -21,9 +22,26 @@ DEV_PORT = 5190
 ROOT = Path(__file__).resolve().parents[2]
 
 
+class Frontend(StaticFiles):
+    """다시 빌드한 화면이 바로 보이도록, 브라우저가 매번 새 버전인지 확인하게 한다."""
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["cache-control"] = "no-cache"
+        return response
+
+
 def create_benchmark_router(bench: BenchmarkService) -> APIRouter:
     router = APIRouter(tags=["benchmark"])
     store = bench.store
+
+    @router.get("/suites")
+    def suites() -> list[Suite]:
+        return bench.suites()
+
+    @router.post("/suites/{key}/download")
+    async def download(key: SuiteKey) -> Suite:
+        return await bench.download(key)
 
     @router.get("/questions")
     def questions() -> list[Question]:
@@ -84,9 +102,9 @@ def create_benchmark_router(bench: BenchmarkService) -> APIRouter:
     return router
 
 
-def create_app(data_dir: Path, selector: AISelectorService | None = None) -> FastAPI:
+def create_app(data_dir: Path, selector: AISelectorService | None = None, public: PublicSuites | None = None) -> FastAPI:
     selector = selector or AISelectorService(data_dir / "ai_selector.db")
-    bench = BenchmarkService(Store(data_dir / "benchmark.db"), selector)
+    bench = BenchmarkService(Store(data_dir / "benchmark.db"), selector, public or PublicSuites(data_dir / "public"))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -104,13 +122,17 @@ def create_app(data_dir: Path, selector: AISelectorService | None = None) -> Fas
     async def conflict(_: Request, exc: Conflict) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=409)
 
+    @app.exception_handler(DownloadError)
+    async def download_failed(_: Request, exc: DownloadError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=502)
+
     app.include_router(create_router(selector), prefix="/api/ai")
     app.include_router(create_benchmark_router(bench), prefix="/api/benchmark")
 
     # 화면을 빌드해 두었으면 같은 주소에서 함께 보여준다.
     dist = ROOT / "frontend" / "dist"
     if dist.is_dir():
-        app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
+        app.mount("/", Frontend(directory=dist, html=True), name="frontend")
     return app
 
 

@@ -4,7 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-Scoring = Literal["exact", "contains", "manual"]
+Scoring = Literal["answer", "choice", "exact", "contains", "manual"]
+SuiteKey = Literal["quick", "full", "hard", "mmlu_pro", "kmmlu"]
 RunStatus = Literal["running", "done", "cancelled", "interrupted"]
 ResultStatus = Literal["pending", "running", "done", "failed", "cancelled"]
 
@@ -30,14 +31,35 @@ class Question(QuestionInput):
     id: int
 
 
+class Suite(BaseModel):
+    """자동 벤치마크용 기본 문항 묶음."""
+
+    key: SuiteKey
+    label: str
+    description: str
+    questions: list[Question]  # 공개 벤치마크는 받기 전까지 비어 있다
+    count: int
+    source: str | None = None  # 공개 벤치마크의 출처
+    license: str | None = None
+
+
 class RunInput(BaseModel):
+    """자동이면 suite를, 직접이면 question_ids를 보낸다."""
+
     model_config = ConfigDict(extra="forbid")
 
-    question_ids: list[int] = Field(min_length=1, max_length=500)
+    suite: SuiteKey | None = None
+    question_ids: list[int] = Field(default_factory=list, max_length=500)
     model_ids: list[str] = Field(min_length=1, max_length=50)
     timeout_sec: float = Field(default=300, gt=0, le=3600)
     # 화면에서 확인받은 API 호출 횟수. 실제 횟수와 다르면 시작하지 않는다.
     confirmed_api_calls: int = 0
+
+    @model_validator(mode="after")
+    def _one_source(self):
+        if (self.suite is None) == (not self.question_ids):
+            raise ValueError("자동 측정이나 문항 중 하나만 고르세요.")
+        return self
 
 
 class RunPreview(BaseModel):
@@ -83,6 +105,7 @@ class ModelSummary(BaseModel):
     total: int
     failed: int
     failure_rate: float | None
+    category_scores: dict[str, float | None]
     avg_latency_ms: float | None
     avg_tokens_per_sec: float | None
     provisional: bool
@@ -90,6 +113,7 @@ class ModelSummary(BaseModel):
 
 class RunInfo(BaseModel):
     id: int
+    suite: SuiteKey | None
     status: RunStatus
     created_at: str
     finished_at: str | None

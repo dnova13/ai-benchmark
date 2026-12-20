@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "AI 선택 모듈을 쓰는 벤치마크 앱"
 requires-python = ">=3.11"
 # ai-selector는 로컬 패키지라 먼저 설치한다. README 참고.
-dependencies = ["ai-selector"]
+dependencies = ["ai-selector", "httpx>=0.27"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

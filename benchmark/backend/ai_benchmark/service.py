@@ -8,10 +8,12 @@ from ai_selector.schemas import AskOptions, AskRequest, AskResponse, ErrorCode, 
 from ai_selector.service import InvalidModel, ModelNotRegistered
 
 from .schemas import (
-    GradingItem, GradingQuestion, ModelSnapshot, Question, Result, RunDetail, RunInfo, RunInput, RunPreview,
+    GradingItem, GradingQuestion, ModelSnapshot, Question, Result, RunDetail, RunInfo, RunInput, RunPreview, Suite,
 )
 from .scoring import auto_score, points_to_score, score_to_points, summarize
+from .public import PublicSuites
 from .store import Store
+from .suite import SUITES
 
 logger = logging.getLogger(__name__)
 
@@ -25,20 +27,36 @@ class Conflict(Exception):
 
 
 class BenchmarkService:
-    def __init__(self, store: Store, selector: AISelectorService) -> None:
+    def __init__(self, store: Store, selector: AISelectorService, public: PublicSuites) -> None:
         self.store = store
+        self.public = public
         self._selector = selector
         self._task: asyncio.Task | None = None
         self._run_id: int | None = None
         store.mark_interrupted()
 
+    # 준비된 문항
+
+    def suites(self) -> list[Suite]:
+        return [*SUITES.values(), *self.public.all()]
+
+    async def download(self, key: str) -> Suite:
+        if key in SUITES:
+            raise NotFound("받을 필요가 없는 측정입니다.")
+        return await self.public.download(key)
+
     # 실행
 
     def _plan(self, data: RunInput) -> tuple[list[Question], list[ModelSnapshot]]:
-        by_id = {q.id: q for q in self.store.questions()}
-        missing = [i for i in data.question_ids if i not in by_id]
-        if missing:
-            raise NotFound("삭제된 문항이 포함되어 있습니다. 문항을 다시 고르세요.")
+        if data.suite:
+            questions = next(s.questions for s in self.suites() if s.key == data.suite)
+            if not questions:
+                raise Conflict("아직 받지 않은 공개 벤치마크입니다. 먼저 문항을 받으세요.")
+        else:
+            by_id = {q.id: q for q in self.store.questions()}
+            if any(i not in by_id for i in data.question_ids):
+                raise NotFound("삭제된 문항이 포함되어 있습니다. 문항을 다시 고르세요.")
+            questions = [by_id[i] for i in dict.fromkeys(data.question_ids)]
         models = []
         for model_id in dict.fromkeys(data.model_ids):
             try:
@@ -49,7 +67,7 @@ class BenchmarkService:
                 raise Conflict(f"'{model.name}'은(는) 사용하지 않도록 설정되어 있습니다.")
             info = self._selector.adapter_info(model.adapter)
             models.append(ModelSnapshot(id=model.id, name=model.name, provider=info.provider, access=info.access, model=model.model))
-        return [by_id[i] for i in dict.fromkeys(data.question_ids)], models
+        return questions, models
 
     def preview(self, data: RunInput) -> RunPreview:
         questions, models = self._plan(data)
@@ -66,7 +84,7 @@ class BenchmarkService:
         api_calls = self.preview(data).api_calls
         if data.confirmed_api_calls != api_calls:
             raise Conflict(f"API 요금이 발생하는 호출이 {api_calls}회 있습니다. 횟수를 확인한 뒤 시작하세요.")
-        run_id = self.store.create_run(questions, models)
+        run_id = self.store.create_run(questions, models, data.suite)
         self._run_id = run_id
         self._task = asyncio.create_task(self._execute(run_id, data.timeout_sec))
         return run_id
@@ -139,7 +157,7 @@ class BenchmarkService:
     def _info(self, row, results: list[tuple[str, Result]]) -> RunInfo:
         items = [r for _, r in results]
         return RunInfo(
-            id=row["id"], status=row["status"], created_at=row["created_at"], finished_at=row["finished_at"],
+            id=row["id"], suite=row["suite"], status=row["status"], created_at=row["created_at"], finished_at=row["finished_at"],
             total=len(items),
             finished=sum(r.status in ("done", "failed") for r in items),
             failed=sum(r.status == "failed" for r in items),

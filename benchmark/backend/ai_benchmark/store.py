@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS questions (
 );
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT
+    status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT, suite TEXT
 );
 CREATE TABLE IF NOT EXISTS results (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,6 +49,8 @@ class Store:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.executescript(SCHEMA)
+            if "suite" not in {row["name"] for row in db.execute("PRAGMA table_info(runs)")}:  # 이전 버전에서 만든 DB
+                db.execute("ALTER TABLE runs ADD COLUMN suite TEXT")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -89,9 +91,9 @@ class Store:
 
     # 실행
 
-    def create_run(self, questions: list[Question], models: list[ModelSnapshot]) -> int:
+    def create_run(self, questions: list[Question], models: list[ModelSnapshot], suite: str | None = None) -> int:
         with self._connect() as db:
-            run_id = db.execute("INSERT INTO runs (status, created_at) VALUES ('running', ?)", (now(),)).lastrowid
+            run_id = db.execute("INSERT INTO runs (status, created_at, suite) VALUES ('running', ?, ?)", (now(), suite)).lastrowid
             db.executemany(
                 "INSERT INTO results (run_id, question_id, model_id, question_json, model_json, shuffle) VALUES (?, ?, ?, ?, ?, ?)",
                 [
