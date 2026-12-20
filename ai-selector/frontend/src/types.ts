@@ -9,9 +9,12 @@ export interface ErrorInfo { code: ErrorCode; message: string }
 export interface AdapterInfo {
   adapter: string;
   provider: string;
+  label: string;
   access: Access;
   billable: boolean;
   can_list_models: boolean;
+  /** 값이 있으면 서버 주소를 바꿀 수 있다. */
+  default_url: string | null;
 }
 
 export interface ModelInfo {
@@ -20,6 +23,9 @@ export interface ModelInfo {
   kind: "cloud" | "local";
   adapter: string;
   model: string | null;
+  base_url: string | null;
+  /** 로컬 서버의 API 키가 저장되어 있는지. 키 자체는 내려오지 않는다. */
+  has_api_key: boolean;
   enabled: boolean;
 }
 

@@ -135,7 +135,7 @@ export function AISelector({ multiple = false, value, onChange, apiBase = "/api/
                           disabled={!model.enabled}
                           onChange={() => toggle(model.id)}
                         />
-                        <span className="ais-name">{model.name}<small>{model.enabled ? model.model ?? "CLI 기본 모델" : "사용 안 함"}</small></span>
+                        <span className="ais-name">{model.name}<small>{model.enabled ? [model.model ?? "CLI 기본 모델", info.default_url && info.label, model.base_url, model.has_api_key && "API 키 사용"].filter(Boolean).join(" · ") : "사용 안 함"}</small></span>
                       </label>
                       <span className={`ais-tag${info.billable ? " ais-billable" : ""}`}>{ACCESS_LABEL[info.access]}{info.billable && " · 요금 발생"}</span>
                       <span className={`ais-status ais-${status}`} role="status">

@@ -60,3 +60,5 @@
 .ais-dialog .ais-segments button[aria-pressed="true"] { border-color: var(--_accent); color: var(--_accent); box-shadow: inset 0 0 0 1px var(--_accent); }
 .ais-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .ais-dialog .ais-primary:not(:disabled) { background: var(--_ink); border-color: var(--_ink); color: var(--_surface); }
+.ais-inline { display: flex; gap: 8px; }
+.ais-inline input { flex: 1; min-width: 0; }
