@@ -1,5 +1,6 @@
 """Claude API 어댑터."""
 
+from . import known_models
 from ..schemas import AdapterInfo, AskRequest, ModelInfo
 from .api_common import ApiAdapter, require_text
 from .base import AdapterReply
@@ -9,8 +10,9 @@ MAX_TOKENS = 16000
 
 
 class ClaudeApiAdapter(ApiAdapter):
-    info = AdapterInfo(adapter="claude_api", provider="Claude", access="api", billable=True, can_list_models=True)
+    info = AdapterInfo(adapter="claude_api", provider="Claude", label="Claude API", access="api", billable=True, can_list_models=True)
     key_env = "ANTHROPIC_API_KEY"
+    known_models = known_models.CLAUDE
     base_url = "https://api.anthropic.com"
 
     def headers(self, key: str) -> dict[str, str]:
@@ -19,7 +21,7 @@ class ClaudeApiAdapter(ApiAdapter):
     async def check(self, model: ModelInfo) -> None:
         await self.request("GET", f"/v1/models/{model.model}")
 
-    async def list_models(self) -> list[str]:
+    async def list_models(self, base_url: str | None = None) -> list[str]:
         names, after = [], None
         while True:
             params = {"limit": 1000, **({"after_id": after} if after else {})}

@@ -1,5 +1,6 @@
 """OpenAI API 어댑터(Responses API)."""
 
+from . import known_models
 from ..schemas import AdapterInfo, AskRequest, ErrorCode, ModelInfo
 from .api_common import ApiAdapter, require_text
 from .base import AdapterError, AdapterReply
@@ -9,14 +10,15 @@ NON_TEXT = ("embedding", "whisper", "tts", "dall-e", "image", "moderation", "rea
 
 
 class OpenAIApiAdapter(ApiAdapter):
-    info = AdapterInfo(adapter="openai_api", provider="GPT", access="api", billable=True, can_list_models=True)
+    info = AdapterInfo(adapter="openai_api", provider="GPT", label="OpenAI API", access="api", billable=True, can_list_models=True)
     key_env = "OPENAI_API_KEY"
+    known_models = known_models.OPENAI
     base_url = "https://api.openai.com"
 
     async def check(self, model: ModelInfo) -> None:
         await self.request("GET", f"/v1/models/{model.model}")
 
-    async def list_models(self) -> list[str]:
+    async def list_models(self, base_url: str | None = None) -> list[str]:
         data = await self.request("GET", "/v1/models")
         return sorted(m["id"] for m in data.get("data", []) if not any(word in m["id"] for word in NON_TEXT))
 

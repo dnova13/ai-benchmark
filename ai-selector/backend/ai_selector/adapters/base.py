@@ -27,6 +27,8 @@ class AdapterReply:
 class Adapter(ABC):
     info: AdapterInfo
     model_required: bool = True
+    # API 키가 없어 실제 목록을 못 불러올 때 대신 보여줄 주요 모델
+    known_models: tuple[str, ...] = ()
 
     @abstractmethod
     async def check(self, model: ModelInfo) -> None:
@@ -39,5 +41,5 @@ class Adapter(ABC):
     async def prepare(self, model: ModelInfo) -> None:
         """시간을 재기 전에 할 준비. 필요한 어댑터만 구현한다."""
 
-    async def list_models(self) -> list[str]:
+    async def list_models(self, base_url: str | None = None) -> list[str]:
         raise NotImplementedError

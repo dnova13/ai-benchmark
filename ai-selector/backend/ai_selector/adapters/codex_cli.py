@@ -1,6 +1,7 @@
 """Codex CLI 어댑터(ChatGPT 구독)."""
 
 import json
+import re
 
 from ..schemas import AdapterInfo, AskRequest, ErrorCode, ModelInfo
 from .base import AdapterError, AdapterReply
@@ -23,12 +24,25 @@ CONFIG = (
 
 
 class CodexCliAdapter(CliAdapter):
-    info = AdapterInfo(adapter="codex_cli", provider="GPT", access="subscription", billable=False, can_list_models=False)
+    info = AdapterInfo(adapter="codex_cli", provider="GPT", label="Codex CLI", access="subscription", billable=False, can_list_models=True)
     command = "codex"
     display = "Codex CLI"
     install_hint = "터미널에서 `npm install -g @openai/codex`로 설치하세요."
     login_hint = "터미널에서 `codex login`을 실행해 ChatGPT 계정으로 로그인하세요."
     blocked_env = ("OPENAI_", "CODEX_API_KEY")
+
+    async def list_models(self, base_url: str | None = None) -> list[str]:
+        result = await self.run(["debug", "models"])
+        try:
+            models = json.loads(result.stdout)["models"]
+            # 숨김으로 표시된 이전 버전도 실제로 쓸 수 있어 함께 보여준다. 내부용(codex-auto-review 등)은 뺀다.
+            numbered = [m for m in models if re.match(r"gpt-\d", m["slug"])]
+            names = [m["slug"] for m in sorted(numbered, key=lambda m: m.get("visibility") != "list")]
+        except (ValueError, KeyError, TypeError):
+            names = []
+        if not names:
+            raise AdapterError(ErrorCode.UNKNOWN, "Codex의 모델 목록을 읽지 못했습니다. 모델명을 직접 입력하거나 비워두세요.")
+        return names
 
     async def verify_login(self) -> None:
         result = await self.run(["login", "status"])

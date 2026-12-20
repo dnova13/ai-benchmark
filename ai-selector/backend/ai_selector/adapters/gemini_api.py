@@ -1,13 +1,15 @@
 """Gemini API 어댑터."""
 
+from . import known_models
 from ..schemas import AdapterInfo, AskRequest, ModelInfo
 from .api_common import ApiAdapter, require_text
 from .base import AdapterReply
 
 
 class GeminiApiAdapter(ApiAdapter):
-    info = AdapterInfo(adapter="gemini_api", provider="Gemini", access="api", billable=True, can_list_models=True)
+    info = AdapterInfo(adapter="gemini_api", provider="Gemini", label="Gemini API", access="api", billable=True, can_list_models=True)
     key_env = "GEMINI_API_KEY"
+    known_models = known_models.GEMINI
     base_url = "https://generativelanguage.googleapis.com"
 
     def headers(self, key: str) -> dict[str, str]:
@@ -16,7 +18,7 @@ class GeminiApiAdapter(ApiAdapter):
     async def check(self, model: ModelInfo) -> None:
         await self.request("GET", f"/v1beta/models/{model.model}")
 
-    async def list_models(self) -> list[str]:
+    async def list_models(self, base_url: str | None = None) -> list[str]:
         names, token = [], None
         while True:
             params = {"pageSize": 1000, **({"pageToken": token} if token else {})}

@@ -2,19 +2,25 @@
 
 import json
 
+from . import known_models
 from ..schemas import AdapterInfo, AskRequest, ErrorCode, ModelInfo
 from .base import AdapterError, AdapterReply
 from .cli_common import CliAdapter, shorten
 
 
 class ClaudeCliAdapter(CliAdapter):
-    info = AdapterInfo(adapter="claude_cli", provider="Claude", access="subscription", billable=False, can_list_models=False)
+    info = AdapterInfo(adapter="claude_cli", provider="Claude", label="Claude Code CLI", access="subscription", billable=False, can_list_models=True)
     command = "claude"
     display = "Claude Code CLI"
     install_hint = "Claude Code를 설치한 뒤 다시 확인하세요."
     login_hint = "터미널에서 `claude auth login`으로 구독 계정에 로그인하세요."
     # API 키, 다른 서버 주소, Bedrock/Vertex 설정이 구독을 대신하지 않게 한다.
     blocked_env = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDECODE")
+
+    async def list_models(self, base_url: str | None = None) -> list[str]:
+        # CLI에 목록 명령이 없어 공식 문서의 모델을 보여준다.
+        # Fable은 요금제에 따라 크레딧이 따로 필요해, 처음 선택되지 않게 뒤로 보낸다.
+        return sorted(known_models.CLAUDE, key=lambda name: name.startswith("claude-fable"))
 
     async def verify_login(self) -> None:
         result = await self.run(["auth", "status"])
@@ -78,6 +84,8 @@ class ClaudeCliAdapter(CliAdapter):
         lowered = text.lower()
         if status == 404:
             return AdapterError(ErrorCode.MODEL_NOT_FOUND, "모델을 찾을 수 없습니다. 모델명과 구독에서 쓸 수 있는 모델인지 확인하세요.")
+        if "requires usage credits" in lowered:
+            return AdapterError(ErrorCode.RATE_LIMITED, "이 모델은 구독과 별도로 사용 크레딧이 필요합니다. 다른 모델을 고르거나 Claude 설정에서 크레딧을 확인하세요.")
         if status == 429 or "usage limit" in lowered or "limit reached" in lowered or "hit your" in lowered:
             return AdapterError(ErrorCode.RATE_LIMITED, f"Claude 사용 한도에 도달했습니다. 잠시 뒤 다시 시도하세요. {shorten(text)}")
         if status in (401, 403) or "/login" in lowered:

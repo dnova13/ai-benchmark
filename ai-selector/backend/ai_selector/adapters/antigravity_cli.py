@@ -18,7 +18,7 @@ SETTINGS = {
 
 
 class AntigravityCliAdapter(CliAdapter):
-    info = AdapterInfo(adapter="antigravity_cli", provider="Gemini", access="subscription", billable=False, can_list_models=True)
+    info = AdapterInfo(adapter="antigravity_cli", provider="Gemini", label="Antigravity CLI", access="subscription", billable=False, can_list_models=True)
     command = "agy"
     display = "Antigravity CLI"
     install_hint = "https://antigravity.google/download 에서 CLI를 설치하세요."
@@ -31,7 +31,7 @@ class AntigravityCliAdapter(CliAdapter):
         if result.returncode != 0:
             raise self.not_logged_in()
 
-    async def list_models(self) -> list[str]:
+    async def list_models(self, base_url: str | None = None) -> list[str]:
         result = await self.run(["models"])
         # 한 줄에 하나씩 "모델명   설명" 형식으로 나온다.
         rows = [re.split(r"\s{2,}|\t", line.strip()) for line in result.stdout.splitlines()]
