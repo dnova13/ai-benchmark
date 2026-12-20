@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, dateTime, RUN_LABEL, type RunDetail, type RunInfo } from "./api";
+import { api, dateTime, RUN_LABEL, runKind, type RunDetail, type RunInfo } from "./api";
 import { Grading } from "./Grading";
 import { Answers, Summary } from "./Report";
 
@@ -34,7 +34,7 @@ function RunList() {
           <li key={run.id} className="bar">
             <a className="grow" href={`#/results/${run.id}`}>{run.id}번 · {dateTime(run.created_at)}
               <small>
-                {RUN_LABEL[run.status]} · {run.finished}/{run.total}회
+                {runKind(run.suite)} · {RUN_LABEL[run.status]} · {run.finished}/{run.total}회
                 {run.failed > 0 && ` · 실패 ${run.failed}회`}{run.to_grade > 0 && ` · 채점 대기 ${run.to_grade}건`}
               </small>
             </a>
@@ -86,7 +86,7 @@ function RunReport({ id }: { id: number }) {
       <section>
         <p><a href="#/results">← 실행 기록</a></p>
         <div className="bar">
-          <h2>{run.id}번 결과 <small>{dateTime(run.created_at)} · {RUN_LABEL[run.status]}</small></h2>
+          <h2>{run.id}번 결과 <small>{runKind(run.suite)} · {dateTime(run.created_at)} · {RUN_LABEL[run.status]}</small></h2>
           {run.categories.length > 1 && (
             <label className="inline" htmlFor="category">분류
               <select id="category" value={category} onChange={(e) => setCategory(e.target.value)}>

@@ -1,11 +1,13 @@
 import { requestJson, type Access, type ErrorInfo } from "ai-selector";
 
-export type Scoring = "exact" | "contains" | "manual";
+export type Scoring = "answer" | "choice" | "exact" | "contains" | "manual";
 export type RunStatus = "running" | "done" | "cancelled" | "interrupted";
 
 export interface QuestionInput { title: string; prompt: string; category: string; scoring: Scoring; expected: string; rubric: string }
 export interface Question extends QuestionInput { id: number }
-export interface RunInput { question_ids: number[]; model_ids: string[]; timeout_sec: number; confirmed_api_calls: number }
+export type SuiteKey = "quick" | "full" | "hard" | "mmlu_pro" | "kmmlu";
+export interface Suite { key: SuiteKey; label: string; description: string; questions: Question[]; count: number; source: string | null; license: string | null }
+export interface RunInput { suite: SuiteKey | null; question_ids: number[]; model_ids: string[]; timeout_sec: number; confirmed_api_calls: number }
 export interface RunPreview { total_calls: number; api_calls: number; subscription_calls: number; local_calls: number }
 export interface ModelSnapshot { id: string; name: string; provider: string; access: Access; model: string | null }
 
@@ -35,13 +37,14 @@ export interface ModelSummary {
   total: number;
   failed: number;
   failure_rate: number | null;
+  category_scores: Record<string, number | null>;
   avg_latency_ms: number | null;
   avg_tokens_per_sec: number | null;
   provisional: boolean;
 }
 
 export interface RunInfo {
-  id: number; status: RunStatus; created_at: string; finished_at: string | null;
+  id: number; suite: SuiteKey | null; status: RunStatus; created_at: string; finished_at: string | null;
   total: number; finished: number; failed: number; to_grade: number;
 }
 export interface RunDetail extends RunInfo { categories: string[]; summary: ModelSummary[]; results: Result[] }
@@ -50,6 +53,8 @@ export interface GradingQuestion { question: Question; items: { result_id: numbe
 const base = "/api/benchmark";
 
 export const api = {
+  suites: () => requestJson<Suite[]>(`${base}/suites`),
+  downloadSuite: (key: SuiteKey) => requestJson<Suite>(`${base}/suites/${key}/download`, "POST"),
   questions: () => requestJson<Question[]>(`${base}/questions`),
   addQuestion: (data: QuestionInput) => requestJson<Question>(`${base}/questions`, "POST", data),
   updateQuestion: (id: number, data: QuestionInput) => requestJson<Question>(`${base}/questions/${id}`, "PUT", data),
@@ -65,8 +70,10 @@ export const api = {
   grade: (resultId: number, points: number) => requestJson<void>(`${base}/results/${resultId}/score`, "PUT", { points }),
 };
 
-export const SCORING_LABEL: Record<Scoring, string> = { exact: "자동: 정확히 일치", contains: "자동: 정답 포함", manual: "직접 채점" };
+export const SCORING_LABEL: Record<Scoring, string> = { answer: "자동: 최종 답 비교", choice: "자동: 객관식", exact: "자동: 정확히 일치", contains: "자동: 정답 포함", manual: "직접 채점" };
 export const RUN_LABEL: Record<RunStatus, string> = { running: "실행 중", done: "완료", cancelled: "중단함", interrupted: "중단됨 (서버 종료)" };
+
+export const runKind = (suite: SuiteKey | null) => (suite ? { quick: "자동, 빠른 측정", full: "자동, 전체 측정", hard: "자동, 어려운 측정", mmlu_pro: "공개 벤치마크, MMLU-Pro", kmmlu: "공개 벤치마크, KMMLU" }[suite] : "직접");
 
 export const seconds = (ms: number | null) => (ms === null ? "-" : `${(ms / 1000).toFixed(1)}초`);
 export const dateTime = (iso: string) => new Date(iso).toLocaleString("ko-KR", { dateStyle: "medium", timeStyle: "short" });

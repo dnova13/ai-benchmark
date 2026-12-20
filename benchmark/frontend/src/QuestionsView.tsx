@@ -110,7 +110,7 @@ function QuestionForm({ id, initial, categories, onDone, onCancel }: FormProps) 
         <label>채점 기준 (선택)<textarea rows={3} value={data.rubric} onChange={(e) => set({ rubric: e.target.value })} /></label>
       ) : (
         <label>정답<textarea rows={2} value={data.expected} onChange={(e) => set({ expected: e.target.value })} />
-          <small>대소문자와 공백 차이는 무시합니다.{data.scoring === "exact" && " 답변 전체가 정답과 같아야 하므로, 질문에 ‘정답만 쓰라’고 적어 두세요."}</small>
+          <small>대소문자와 공백 차이는 무시합니다.{data.scoring === "choice" && " 정답은 C처럼 보기의 알파벳(A~J) 하나로 쓰고, 질문에 ‘마지막 줄에 정답: 뒤에 알파벳만 쓰라’고 적어 두세요."}{data.scoring === "answer" && " 답변의 마지막 ‘정답:’ 뒤를 비교하므로, 질문에 ‘마지막 줄에 정답: 뒤에 답만 쓰라’고 적어 두세요. 정답이 여러 표현이면 |로 나눕니다."}{data.scoring === "exact" && " 답변 전체가 정답과 같아야 하므로, 질문에 ‘정답만 쓰라’고 적어 두세요."}</small>
         </label>
       )}
       {error && <p className="error" role="alert">{error}</p>}

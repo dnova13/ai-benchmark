@@ -6,6 +6,7 @@ const points = (value: number | null) => (value === null ? "-" : `${value}점`);
 export function Summary({ items, running }: { items: ModelSummary[]; running: boolean }) {
   const anyProvisional = items.some((s) => s.provisional);
   const hasSubscription = items.some((s) => s.model.access === "subscription");
+  const categories = Object.keys(items[0]?.category_scores ?? {});
   const hasSpeed = items.some((s) => s.avg_tokens_per_sec !== null);
   return (
     <section>
@@ -40,6 +41,21 @@ export function Summary({ items, running }: { items: ModelSummary[]; running: bo
           </tbody>
         </table>
       </div>
+      {categories.length > 1 && (
+        <>
+          <h3>분류별 평균 점수</h3>
+          <div className="scroll">
+            <table className="by-category">
+              <thead><tr><th>AI</th>{categories.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+              <tbody>
+                {items.map((s) => (
+                  <tr key={s.model.id}><th scope="row">{s.model.name}</th>{categories.map((c) => <td key={c}>{points(s.category_scores[c])}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
       {hasSubscription && <p className="muted small">구독의 소요 시간에는 CLI를 켜는 시간이 들어가고, 답변에는 CLI 기본 지시문이 영향을 줄 수 있습니다. 모델 자체의 성능은 같은 방식끼리 비교하세요.</p>}
     </section>
   );
@@ -87,7 +103,7 @@ export function Answers({ results }: { results: Result[] }) {
           <article key={question.id} className="question">
             <h3>{question.title} <small>{question.category}</small></h3>
             <p className="pre muted">{question.prompt}</p>
-            {question.scoring !== "manual" && <p className="pre"><strong>정답</strong> {question.expected}</p>}
+            {question.scoring !== "manual" && <p className="pre"><strong>정답</strong> {question.expected.replaceAll("|", " 또는 ")}</p>}
             <div className="answers">
               {items.map((r) => (
                 <div key={r.id} className="answer">
