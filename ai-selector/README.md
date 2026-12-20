@@ -53,7 +53,7 @@ const answer = await createSelectorApi().ask({ model_id: selectedIds[0], prompt:
 
 ## 새 어댑터 추가하기
 
-1. `backend/ai_selector/adapters/`에 파일을 만들고 `Adapter`를 상속합니다. CLI는 `CliAdapter`, API는 `ApiAdapter`를 쓰면 공통 처리가 들어 있습니다.
+1. `backend/ai_selector/adapters/`에 파일을 만들고 `Adapter`를 상속합니다. CLI는 `CliAdapter`, API는 `ApiAdapter`, 로컬 서버는 `LocalServerAdapter`를 쓰면 공통 처리가 들어 있습니다.
 2. `info`를 채우고 `check`와 `ask`를 구현합니다. 실패하면 `AdapterError`를 던지고, 모르는 값은 `None`으로 둡니다.
 3. `adapters/__init__.py`의 `default_adapters()`에 한 줄 추가합니다.
 
@@ -74,6 +74,10 @@ npm run dev:selector
 ## 알려진 한계
 
 - **구독 모델명:** 연결 테스트는 로그인만 확인합니다. 모델명이 틀리면 첫 질문에서 `MODEL_NOT_FOUND`가 나옵니다.
+- **키가 없을 때의 모델 목록:** `adapters/known_models.py`에 적어 둔 2026-12-20 기준 모델입니다. Claude 구독도 이 목록을 씁니다. 키를 설정하면 실제 목록으로 바뀝니다.
+- **로컬 서버 종류:** OpenAI 호환 서버는 `adapters/__init__.py`의 `OPENAI_COMPATIBLE`에 한 줄만 더하면 화면에 나옵니다.
+- **로컬 답변:** 중간 서버의 시간 제한을 피하려고 조각으로 받아 합칩니다. 앱에는 완성된 답변만 한 번에 줍니다.
+- **로컬 서버:** Ollama의 기본 주소는 환경변수 `AI_SELECTOR_OLLAMA_URL`로 바꿀 수 있습니다. OpenAI 호환 서버는 생성 속도를 알려주지 않으면 비워둡니다.
 - **Codex 전역 지시문:** 도구와 개인 설정은 끄지만 `~/.codex/AGENTS.md`는 끌 방법을 찾지 못해 답변에 영향을 줄 수 있습니다.
 - **Gemini 구독:** 공식 문서를 보고 만들었고 실제 `agy`로는 아직 확인하지 못했습니다. `~/.gemini/GEMINI.md`가 있으면 답변에 영향을 줄 수 있고, 대화 기록이 PC에 남을 수 있습니다.
 - **Claude 계정 정보:** CLAUDE.md와 도구는 빠지지만, Claude Code가 로그인한 이메일 주소를 모델에 함께 전달합니다.
