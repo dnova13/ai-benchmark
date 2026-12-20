@@ -17,7 +17,7 @@ class Fake(Adapter):
     model_required = False
 
     def __init__(self, name, access, delay=0.0):
-        self.info = AdapterInfo(adapter=name, provider=name, access=access, billable=access == "api", can_list_models=False)
+        self.info = AdapterInfo(adapter=name, provider=name, label=name, access=access, billable=access == "api", can_list_models=False)
         self.delay = delay
         self.order = []
 
@@ -165,3 +165,138 @@ def test_restart_marks_interrupted(env):
     other = Store(env.dir / "benchmark.db")
     other.mark_interrupted()
     assert other.run(run)["status"] == "interrupted"
+
+
+# --- 자동 벤치마크 ---
+
+@pytest.mark.parametrize("expected,answer,ok", [
+    ("439", "17×23=391\n391+48=439\n\n**정답: 439**", True),
+    ("32400", "정답: 32,400원입니다.", True),
+    ("439", "정답: 1439", False),
+    ("8", "정답: 10m 우물에서 8일째", False),
+    ("8", "정답: 8일째", True),
+    ("민수", "수진 다음은 민수\n정답: 수진", False),
+    ("화요일|화", "정답:\n화요일", True),
+    ("세종|세종대왕", "정답은: 세종대왕.", True),
+    ("딸기, 바나나, 사과, 포도", "정답: 딸기,바나나,사과,포도", True),
+    ("6-12", "정답: `\"6-12\"`", True),
+    ("6-12", "정답: 6", False),
+    ("A|상자 A", "정답: A", True),
+    ("404", "404", True),
+    ("404", "", False),
+])
+def test_final_answer(expected, answer, ok):
+    assert (auto_score("answer", expected, answer) == 100) is ok
+
+
+def test_suite_answers_are_right():
+    from datetime import date
+
+    from ai_benchmark.suite import QUESTIONS, SUITES
+
+    answers = {q.title: q.expected for q in QUESTIONS}
+    assert int(answers["곱셈과 덧셈"]) == 17 * 23 + 48
+    assert int(answers["연속 할인"]) == 48000 * 75 * 90 // 10000
+    assert int(answers["거듭제곱"]) == 2**15 - 3**7
+    assert int(answers["배수 세기"]) == sum(n % 3 == 0 or n % 5 == 0 for n in range(1, 201))
+    assert date(2026, 3, 1).weekday() == 6 and "월화수목금토일"[date(2026, 5, 5).weekday()] in answers["요일 계산"]
+    height = day = 0
+    while height < 10:
+        day += 1
+        height += 3
+        height -= 2 if height < 10 else 0
+    assert int(answers["우물과 달팽이"]) == day
+    assert int(answers["어절 세기"]) == len("나는 어제 친구와 함께 도서관에 갔다.".split())
+    assert answers["가나다순 정렬"].split(", ") == sorted(["포도", "사과", "바나나", "딸기"])
+    assert answers["거꾸로 쓰기"] == "벤치마크"[::-1]
+    assert int(answers["파이썬 합계"]) == sum(x * x for x in range(1, 6) if x % 2)
+    assert int(answers["이진 탐색"]) == (1000).bit_length()
+    assert len(SUITES["quick"].questions) == 6 and len(SUITES["full"].questions) == 24
+    assert len({q.id for q in QUESTIONS}) == 24
+
+
+def test_auto_run_needs_no_questions(env):
+    run = env.post(f"{API}/runs", json={"suite": "quick", "model_ids": ["good"]})
+    assert run.status_code == 201
+    detail = wait(env, run.json()["id"])
+    assert detail["suite"] == "quick" and detail["finished"] == 6 and detail["to_grade"] == 0
+    assert len(detail["summary"][0]["category_scores"]) == 6
+    assert env.get(f"{API}/questions").json() == []
+    assert start(env, [question(env)], ["good"], suite="quick").status_code == 422
+    assert start(env, [], ["good"]).status_code == 422
+
+
+def test_old_run_database_is_upgraded(tmp_path):
+    import sqlite3
+
+    db = sqlite3.connect(tmp_path / "b.db")
+    db.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT)")
+    db.execute("INSERT INTO runs (status, created_at) VALUES ('done', '2026-01-01T00:00:00+00:00')")
+    db.commit()
+    db.close()
+    assert Store(tmp_path / "b.db").run(1)["suite"] is None
+
+
+def test_hard_answers_are_right():
+    import contextlib
+    import io
+    from itertools import permutations, product
+    from math import comb
+
+    from ai_benchmark.suite import HARD_QUESTIONS, QUESTIONS
+
+    answer = {q.title: q.expected for q in HARD_QUESTIONS}
+    prompt = {q.title: q.prompt for q in HARD_QUESTIONS}
+    assert int(answer["큰 수 곱셈"]) == 47839 * 86273
+    assert int(answer["자릿수의 합"]) == sum(sum(map(int, str(n))) == 13 for n in range(1, 2001))
+    assert int(answer["나머지"]) == 3**2026 % 1009
+    assert int(answer["발표 순서 경우의 수"]) == sum(
+        abs(a - b) == 3 and c < d and abs(d - e) == 1 and f not in (1, 7) and f < g for a, b, c, d, e, f, g in permutations(range(1, 8))
+    )
+    names = ["지호", "서연", "도윤", "하은", "민재", "유나"]
+    solutions = []
+    for v in product([False, True], repeat=6):
+        a, b, c, d, e, f = v
+        if v == (b != d, sum(v) == 3, not b and f, c == e, a != c, sum(v) % 2 == 0):
+            solutions.append(", ".join(n for n, ok in zip(names, v) if ok))
+    assert solutions == [answer["참말쟁이와 거짓말쟁이"]]
+
+    # 막힌 칸을 처음 지나는 경로를 빼는 방식으로 센다.
+    def ways(p, q):
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        return comb(dx + dy, dx) if dx >= 0 and dy >= 0 else 0
+
+    blocked = sorted([(2, 1), (4, 3), (1, 4), (5, 2), (7, 6)])
+    first = {}
+    for p in blocked:
+        first[p] = ways((0, 0), p) - sum(first[q] * ways(q, p) for q in first)
+    assert int(answer["막힌 길"]) == first[7, 6]
+
+    assert int(answer["조선 왕의 대수"]) == 2 + 5 + 8 + 12 + 20
+    assert int(answer["원자 번호의 합"]) == 74 + 44 + 72 + 73
+    assert int(answer["연도 계산"]) == 1592 + 1905 - 1446
+
+    quoted = {title: text.split("'")[1] for title, text in prompt.items() if text.startswith("'")}
+    codes = lambda text: [ord(c) - 0xAC00 for c in text if "가" <= c <= "힣"]
+    assert int(answer["받침 세기"]) == sum(c % 28 > 0 for c in codes(quoted["받침 세기"]))
+    assert answer["초성 뽑기"] == "".join("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"[c // 588] for c in codes(quoted["초성 뽑기"]))
+    assert answer["긴 문장 거꾸로"] == quoted["긴 문장 거꾸로"][::-1]
+    words = sorted(quoted["낱말 규칙"].split(", "))
+    assert answer["낱말 규칙"] == ", ".join(w[::-1] for i, w in enumerate(words, 1) if i not in (3, 6))
+    numbers = list(range(12, 0, -1))
+    numbers = [n * 2 if n % 3 == 0 else n for n in numbers[4:] + numbers[:4]]
+    assert answer["숫자 목록 규칙"] == ", ".join(str(n) for i, n in enumerate(numbers, 1) if i % 4)
+    changed = "".join(str(int(c) * 3 % 10) if c.isdigit() else c for c in quoted["문자열 변환"] if not c.isupper())
+    assert answer["문자열 변환"] == changed[::-1]
+
+    for title in ("늦은 바인딩과 기본값", "반복문 추적"):
+        code = prompt[title].split("\n\n", 1)[1].rsplit("\n\n", 1)[0]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            exec(code, {})
+        assert answer[title] == out.getvalue().strip()
+    # 자바스크립트의 기본 정렬은 문자열 순서다.
+    assert int(answer["자바스크립트 정렬"]) == sum(i * v for i, v in enumerate(sorted([10, 9, 8, 1, 100], key=str)))
+
+    ids = [q.id for q in QUESTIONS + HARD_QUESTIONS]
+    assert len(HARD_QUESTIONS) == 18 and len(set(ids)) == len(ids)
