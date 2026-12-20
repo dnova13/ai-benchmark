@@ -1,0 +1,62 @@
+/* 색은 --ais-* 변수로 바꿀 수 있다. 앱의 다른 스타일과 섞이지 않도록 모두 ais- 이름을 쓴다. */
+.ais-root, .ais-dialog {
+  --_ink: var(--ais-ink, light-dark(#191919, #efefef));
+  --_muted: var(--ais-muted, light-dark(#5f5f5f, #a3a3a3));
+  --_line: var(--ais-line, light-dark(#dededb, #3a3a3a));
+  --_surface: var(--ais-surface, light-dark(#fff, #191919));
+  --_accent: var(--ais-accent, light-dark(#1b66bd, #6fb0f5));
+  --_danger: light-dark(#b02525, #f28b82);
+  --_ok: light-dark(#1d6b35, #7fcf97);
+  --_warn: light-dark(#7a4b00, #f0c36a);
+  color: var(--_ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.ais-root *, .ais-dialog * { box-sizing: border-box; }
+.ais-root button, .ais-dialog button {
+  font: inherit; font-size: 13px; color: inherit; background: transparent; border: 1px solid var(--_line);
+  border-radius: 6px; padding: 5px 10px; cursor: pointer; white-space: nowrap;
+}
+.ais-root button:hover:not(:disabled), .ais-dialog button:hover:not(:disabled) { border-color: var(--_muted); }
+.ais-root button:disabled, .ais-dialog button:disabled { color: var(--_muted); cursor: default; }
+.ais-root :focus-visible, .ais-dialog :focus-visible { outline: 2px solid var(--_accent); outline-offset: 2px; }
+.ais-bar { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.ais-quick, .ais-segments { display: flex; gap: 6px; flex-wrap: wrap; }
+.ais-group { margin-top: 18px; }
+.ais-group h3 { font-size: 13px; font-weight: 600; color: var(--_muted); margin: 0 0 4px; }
+.ais-group ul { list-style: none; margin: 0; padding: 0; }
+.ais-item { border-top: 1px solid var(--_line); padding: 9px 0; }
+.ais-row { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; }
+.ais-row label { display: flex; align-items: center; gap: 10px; flex: 1 1 180px; min-width: 0; cursor: pointer; }
+.ais-row input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--_accent); }
+.ais-name { min-width: 0; overflow-wrap: anywhere; }
+.ais-name small { display: block; font-size: 12px; color: var(--_muted); }
+.ais-tag { font-size: 12px; color: var(--_muted); white-space: nowrap; }
+.ais-billable { color: var(--_warn); }
+.ais-status { font-size: 12px; white-space: nowrap; min-width: 64px; color: var(--_muted); }
+.ais-status::before { content: "○ "; }
+.ais-ready { color: var(--_ok); } .ais-ready::before { content: "● "; }
+.ais-problem { color: var(--_danger); } .ais-problem::before { content: "▲ "; }
+.ais-buttons { display: flex; gap: 6px; }
+.ais-error { color: var(--_danger); font-size: 13px; margin: 8px 0 0; overflow-wrap: anywhere; }
+.ais-error code { font-size: 12px; }
+.ais-note { color: var(--_muted); font-size: 13px; margin: 8px 0 0; }
+.ais-empty { color: var(--_muted); margin: 20px 0; }
+.ais-confirm { display: flex; align-items: center; gap: 8px; margin: 8px 0 0 26px; font-size: 13px; }
+.ais-dialog {
+  width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; margin: auto; padding: 24px;
+  border: 1px solid var(--_line); border-radius: 12px; background: var(--_surface);
+}
+.ais-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+.ais-dialog h2 { font-size: 18px; margin: 0 0 18px; }
+.ais-dialog fieldset { border: 0; margin: 0 0 18px; padding: 0; min-width: 0; }
+.ais-dialog legend, .ais-field label { display: block; font-weight: 600; font-size: 13px; padding: 0; margin: 0 0 6px; }
+.ais-field { margin-bottom: 18px; }
+.ais-field input, .ais-field select {
+  width: 100%; height: 38px; padding: 0 10px; font: inherit; color: inherit; background: var(--_surface);
+  border: 1px solid var(--_line); border-radius: 6px;
+}
+.ais-field ::placeholder { color: var(--_muted); opacity: 1; }
+.ais-dialog .ais-segments button[aria-pressed="true"] { border-color: var(--_accent); color: var(--_accent); box-shadow: inset 0 0 0 1px var(--_accent); }
+.ais-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.ais-dialog .ais-primary:not(:disabled) { background: var(--_ink); border-color: var(--_ink); color: var(--_surface); }
